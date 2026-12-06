@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────── Enums ─────────────
+
+enum Role {
+  ADMIN
+  EMPLOYEE
+  CLIENT
+}
+
+enum CarCategory {
+  ECONOMY
+  COMPACT
+  SUV
+  LUXURY
+}
+
+enum CarStatus {
+  AVAILABLE
+  MAINTENANCE
+}
+
+enum RentalStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+// ───────────── Modèles ─────────────
+
+// Informations de l'agence unique (une seule ligne, id = 1).
+// Pas de CRUD multi-agences : l'agence a son propre site web.
+model Agency {
+  id        Int      @id @default(1)
+  name      String
+  address   String
+  city      String
+  phone     String
+  email     String
+  updatedAt DateTime @updatedAt
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  role      Role     @default(CLIENT)
+  maxCars   Int      @default(0) // quota : nombre de voitures que cet employé peut gérer
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  managedCars   Car[]          @relation("ManagedCars")
+  customer      Customer?      // profil client (uniquement pour role = CLIENT)
+  refreshTokens RefreshToken[]
+}
+
+// Une session de renouvellement : on stocke le HASH du token, jamais le token en clair.
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Informations complémentaires d'un client (relation 1-1 avec User).
+model Customer {
+  id            Int      @id @default(autoincrement())
+  firstName     String
+  lastName      String
+  phone         String?
+  driverLicense String?  @unique // NULL multiples autorisés en MySQL
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  userId  Int      @unique
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rentals Rental[]
+}
+
+model Car {
+  id          Int         @id @default(autoincrement())
+  brand       String
+  model       String
+  plate       String      @unique
+  category    CarCategory @default(ECONOMY)
+  year        Int
+  pricePerDay Decimal     @db.Decimal(10, 2)
+  status      CarStatus   @default(AVAILABLE)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Employé responsable de cette voiture (limité par son quota maxCars)
+  managerId Int?
+  manager   User?    @relation("ManagedCars", fields: [managerId], references: [id], onDelete: SetNull)
+  rentals   Rental[]
+
+  @@index([managerId])
+  @@index([category])
+}
+
+model Rental {
+  id         Int          @id @default(autoincrement())
+  startDate  DateTime
+  endDate    DateTime
+  totalPrice Decimal      @db.Decimal(10, 2)
+  status     RentalStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  carId      Int
+  car        Car      @relation(fields: [carId], references: [id], onDelete: Restrict)
+
+  @@index([carId, status, startDate, endDate])
+  @@index([customerId])
+}
